@@ -1,4 +1,7 @@
 import os
+from collections import deque
+from threading import Lock
+from time import monotonic
 
 import streamlit as st
 from langchain_openai import ChatOpenAI
@@ -14,6 +17,24 @@ def load_api_key():
         return str(st.secrets.get("OPENAI_API_KEY", "")).strip()
     except StreamlitSecretNotFoundError:
         return ""
+
+
+@st.cache_resource
+def request_window():
+    return deque(), Lock()
+
+
+def reserve_request():
+    # Limit API use across all visitors to this running app instance.
+    timestamps, lock = request_window()
+    with lock:
+        now = monotonic()
+        while timestamps and now - timestamps[0] >= 86400:
+            timestamps.popleft()
+        if len(timestamps) >= 40 or sum(now - t < 3600 for t in timestamps) >= 12:
+            return False
+        timestamps.append(now)
+        return True
 
 
 st.set_page_config(page_title="인공지능 시인")
@@ -32,6 +53,8 @@ if submitted:
         st.warning("시의 주제를 입력해주세요.")
     elif not (api_key := load_api_key()):
         st.error("OpenAI API 키가 설정되지 않았습니다. 앱 관리자에게 문의해주세요.")
+    elif not reserve_request():
+        st.warning("시 생성 요청이 많습니다. 잠시 후 다시 시도해주세요.")
     else:
         try:
             with st.spinner("시를 쓰고 있습니다..."):
